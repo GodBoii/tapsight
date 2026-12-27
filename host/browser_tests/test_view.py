@@ -24,11 +24,11 @@ def page():
             with pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH")) as browser:
                 page = browser.new_page(reduced_motion="reduce", viewport={"width": 1000, "height": 1000})
                 page.clock.install(time=datetime(2025, 1, 1, tzinfo=timezone.utc))
-                page.clock.pause_at(datetime(2025, 1, 2, tzinfo=timezone.utc))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 expect(page.locator("#screen")).to_have_css("width", "480px")
                 expect(page.locator("#screen")).to_have_attribute("src", re.compile("^blob:"))
                 page.get_by_role("button", name="pause", exact=True).click()
+                page.clock.pause_at(datetime(2025, 1, 2, tzinfo=timezone.utc))
                 yield page
         finally:
             server.shutdown()
@@ -38,7 +38,10 @@ def page():
 def test_feedback_tracks_gestures_through_zoom(page):
     img = page.locator("#screen")
     overlay = page.locator("#feedback")
-    page.get_by_role("button", name="3x").click()
+    # The test clock is paused; send native input without waiting for
+    # animation frames while Playwright checks whether the button is stable.
+    zoom = page.get_by_role("button", name="3x").bounding_box()
+    page.mouse.click(zoom["x"] + zoom["width"] / 2, zoom["y"] + zoom["height"] / 2)
     bounds = img.bounding_box()
     left, top = bounds["x"], bounds["y"]
 
@@ -80,7 +83,8 @@ def test_only_successful_device_input_gets_feedback(page):
 
     page.route("**/tap?*", lambda req: req.fulfill(status=503, body="device disconnected"))
     with page.expect_response(lambda res: "/tap?" in res.url):
-        screen.click(position={"x": 32, "y": 32})
+        box = screen.bounding_box()
+        page.mouse.click(box["x"] + 32, box["y"] + 32)
     expect(page.locator("#status")).to_have_text("device disconnected")
     expect(page.locator("#feedback circle")).to_have_count(0)
 
